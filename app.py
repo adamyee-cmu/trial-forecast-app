@@ -125,14 +125,15 @@ def load_data():
 
 
 def error_quantile(qt, window, config, cluster, service):
-    """Service-level quantile of past (actual - forecast) / scale for this model and cluster."""
-    q = qt[(qt['window'] == window) & (qt['config'] == config) & (qt['cluster_name'] == cluster)]
+    """Service-level quantile of past (actual - forecast) / scale for this model, cluster, and band."""
+    q = qt[(qt['window'] == window) & (qt['config'] == config) & (qt['cluster_name'] == cluster)
+        & (qt['band'] == band)]
     return float(np.interp(service, q['q'], q['value']))
 
 
 def stock_levels(rows, qt, window, service):
     """Stock = forecast + service-level error quantile x item scale, rounded up, never below 0."""
-    v = error_quantile(qt, window, rows['config'].iloc[0], rows['cluster_name'].iloc[0], service)
+    v = error_quantile(qt, window, rows['config'].iloc[0], rows['cluster_name'].iloc[0], rows['band'].iloc[0], service)
     return np.ceil(np.maximum(rows['forecast'] + v * rows['scale'], 0)).astype(int)
 
 
@@ -142,10 +143,10 @@ def stock_hit_rate(service):
     Test-period error quantiles come from earlier (validation) quarters, so this is out of sample."""
     fc, qt = load_data()[:2]
     test = fc[fc['window'] == 'test'].copy()
-    qv = (qt[qt['window'] == 'test'].groupby(['config', 'cluster_name'])
+    qv = (qt[qt['window'] == 'test'].groupby(['config', 'cluster_name','band'])
           .apply(lambda g: np.interp(service, g['q'], g['value']), include_groups=False)
           .rename('qv').reset_index())
-    test = test.merge(qv, on=['config', 'cluster_name'])
+    test = test.merge(qv, on=['config', 'cluster_name', 'band'])
     test['stock'] = np.ceil(np.maximum(test['forecast'] + test['qv'] * test['scale'], 0))
     return (test['actual'] <= test['stock']).groupby(test['cluster_name']).mean()
 
@@ -329,6 +330,8 @@ def plan_page():
                                       value=None, placeholder='e.g. 120',
                                       help='Enter what is on the shelf and in the back room to get '
                                            'an order suggestion.')
+        if pct > 95:
+          st.caption('Levels above 95% are based on a few extreme weeks. They should be interpreted as a rough estimate instead of a forecast')
         service = pct / 100
 
     fut = stock_for(item, 'future', service)
